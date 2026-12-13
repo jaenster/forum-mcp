@@ -5,18 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/jaenster/forum-mcp/internal/boards"
 	"github.com/jaenster/forum-mcp/internal/login"
-	"github.com/jaenster/forum-mcp/internal/phpbb"
 	"github.com/jaenster/forum-mcp/internal/server"
 	"github.com/jaenster/forum-mcp/internal/store"
+	"github.com/jaenster/forum-mcp/internal/web"
 )
 
 const version = "0.1.0"
@@ -26,10 +30,12 @@ const usage = `forum-mcp - read-only MCP server for phpBB forums
 Usage:
   forum-mcp add <url>       register a board to browse as a guest
   forum-mcp login <url>     log in to a board through your browser
-                            (--no-browser only prints the address to visit)
+                            (--no-browser only prints the address to visit;
+                            --curl takes over a session pasted as "Copy as cURL")
   forum-mcp logout [site]   forget a board's login
   forum-mcp use <site>      make a board the default
   forum-mcp sites           list registered boards
+  forum-mcp fetch <url>     print a page as the server receives it
   forum-mcp install         register the server with Claude Code and Claude Desktop
                             (--print shows what would be done)
   forum-mcp serve           run the MCP server on stdio
@@ -64,13 +70,15 @@ func run(ctx context.Context, cmd string, args []string) error {
 	case "add":
 		return add(ctx, arg)
 	case "login":
-		return logIn(ctx, arg, !flags["--no-browser"])
+		return logIn(ctx, arg, !flags["--no-browser"], flags["--curl"], args)
 	case "logout":
 		return logOut(arg)
 	case "use":
 		return use(arg)
 	case "sites":
 		return sites()
+	case "fetch":
+		return fetch(ctx, arg)
 	case "install":
 		return install(flags["--print"])
 	case "version", "--version":
@@ -88,7 +96,7 @@ func add(ctx context.Context, raw string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := phpbb.New(u, nil, nil).Session(ctx); err != nil {
+	if _, err := boards.Open(u, nil, nil).Session(ctx); err != nil {
 		return err
 	}
 	cfg, err := store.Load()
@@ -106,7 +114,7 @@ func add(ctx context.Context, raw string) error {
 	return nil
 }
 
-func logIn(ctx context.Context, raw string, browser bool) error {
+func logIn(ctx context.Context, raw string, browser, fromCurl bool, args []string) error {
 	cfg, err := store.Load()
 	if err != nil {
 		return err
@@ -120,21 +128,40 @@ func logIn(ctx context.Context, raw string, browser bool) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	res, err := login.Run(ctx, u, func(target string) {
-		fmt.Printf("Log in to %s in your browser. If it did not open, visit:\n  %s\n", u.Host, target)
-		fmt.Println("The page is served through forum-mcp on this machine so it can pick up the session; your password is passed on to the board and not stored.")
-		if browser {
-			openBrowser(target)
+	var res *login.Result
+	switch {
+	case fromCurl && slices.Contains(args, "curl"):
+		// The copied command was pasted on the command line itself.
+		if res, err = login.FromCurlArgs(args[slices.Index(args, "curl"):], u); err != nil {
+			return err
 		}
-	})
-	if err != nil {
-		return err
+	case fromCurl:
+		fmt.Printf("Open %s in your browser while logged in, open the developer tools' network tab, reload,\n", u)
+		fmt.Println("right-click the page request, choose \"Copy as cURL\" and paste it here. Finish with Ctrl-D.")
+		pasted, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if res, err = login.FromCurl(string(pasted), u); err != nil {
+			return err
+		}
+	default:
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		res, err = login.Run(ctx, u, func(target string) {
+			fmt.Printf("Log in to %s in your browser. If it did not open, visit:\n  %s\n", u.Host, target)
+			fmt.Println("The page is served through forum-mcp on this machine so it can pick up the session; your password is passed on to the board and not stored.")
+			if browser {
+				openBrowser(target)
+			}
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	site := &store.Site{Cookies: res.Cookies, Headers: res.Headers, HeaderOrder: res.HeaderOrder}
-	sess, err := phpbb.New(u, site, nil).Session(ctx)
+	sess, err := boards.Open(u, site, nil).Session(ctx)
 	if err != nil {
 		return err
 	}
@@ -150,6 +177,10 @@ func logIn(ctx context.Context, raw string, browser bool) error {
 	key := cfg.Put(u, site)
 	if err := cfg.Save(); err != nil {
 		return err
+	}
+	if sess.Username == "" {
+		fmt.Printf("Logged in to %s.\n", key)
+		return nil
 	}
 	fmt.Printf("Logged in to %s as %s.\n", key, sess.Username)
 	return nil
@@ -213,6 +244,33 @@ func sites() error {
 		fmt.Printf("%s %s (%s)\n", mark, key, who)
 	}
 	return nil
+}
+
+// fetch prints a page as the server would receive it, using the saved
+// session when the page belongs to a registered board.
+func fetch(ctx context.Context, raw string) error {
+	target, err := url.Parse(raw)
+	if err != nil || target.Host == "" {
+		return fmt.Errorf("not a URL: %s", raw)
+	}
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	var site *store.Site
+	var session web.SessionStore
+	for _, key := range cfg.Keys() {
+		if u, err := store.NormalizeURL(cfg.Sites[key].URL); err == nil && u.Host == target.Host {
+			site, session = cfg.Sites[key], store.Session(key)
+		}
+	}
+	status, body, err := web.New(&url.URL{Scheme: target.Scheme, Host: target.Host, Path: "/"}, site, session, web.Dialect{BrowserOnly: true}).Raw(ctx, raw)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "HTTP %d, %d bytes\n", status, len(body))
+	_, err = os.Stdout.Write(body)
+	return err
 }
 
 func openBrowser(target string) {

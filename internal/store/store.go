@@ -171,3 +171,29 @@ func (c *Config) Resolve(name string) (string, *Site, error) {
 	}
 	return "", nil, fmt.Errorf("board %q is ambiguous: %s", name, strings.Join(match, ", "))
 }
+
+// DiskSession shares a board's cookies with other processes through the
+// config file.
+type DiskSession struct{ key string }
+
+// Session returns the saved cookies of the board registered under key.
+func Session(key string) DiskSession {
+	return DiskSession{key}
+}
+
+func (d DiskSession) Load() []Cookie {
+	cfg, err := Load()
+	if err != nil || cfg.Sites[d.key] == nil {
+		return nil
+	}
+	return cfg.Sites[d.key].Cookies
+}
+
+func (d DiskSession) Save(cookies []Cookie) {
+	cfg, err := Load()
+	if err != nil || cfg.Sites[d.key] == nil {
+		return
+	}
+	cfg.Sites[d.key].Cookies = cookies
+	cfg.Save()
+}

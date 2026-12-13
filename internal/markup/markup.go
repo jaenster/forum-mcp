@@ -1,4 +1,5 @@
-package phpbb
+// Package markup flattens the HTML of forum posts into plain text.
+package markup
 
 import (
 	"net/url"
@@ -22,7 +23,8 @@ type renderer struct {
 	out  strings.Builder
 }
 
-func renderText(sel *goquery.Selection, base *url.URL) string {
+// Text renders the selected post markup, resolving links against base.
+func Text(sel *goquery.Selection, base *url.URL) string {
 	r := &renderer{base: base}
 	for _, n := range sel.Nodes {
 		r.children(n, false)
@@ -130,7 +132,7 @@ func (r *renderer) image(n *html.Node) {
 		r.out.WriteString(alt)
 		return
 	}
-	src := r.abs(attr(n, "src"))
+	src := Abs(r.base, attr(n, "src"))
 	if src == "" {
 		return
 	}
@@ -141,7 +143,7 @@ func (r *renderer) link(n *html.Node, pre bool) {
 	inner := &renderer{base: r.base}
 	inner.children(n, pre)
 	text := strings.TrimSpace(inner.out.String())
-	href := r.abs(attr(n, "href"))
+	href := Abs(r.base, attr(n, "href"))
 	switch {
 	case href == "" || strings.HasPrefix(attr(n, "href"), "#"):
 		r.out.WriteString(text)
@@ -157,14 +159,14 @@ func (r *renderer) link(n *html.Node, pre bool) {
 	}
 }
 
-// abs resolves a link against the board and drops the session id phpBB
+// Abs resolves a link against the board and drops the session id phpBB
 // appends for clients it has not seen a cookie from.
-func (r *renderer) abs(ref string) string {
+func Abs(base *url.URL, ref string) string {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "data:") {
 		return ""
 	}
-	u, err := r.base.Parse(ref)
+	u, err := base.Parse(ref)
 	if err != nil {
 		return ref
 	}

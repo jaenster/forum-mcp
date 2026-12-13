@@ -6,6 +6,7 @@ package browser
 import (
 	"net/http"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,27 @@ const (
 	guestUserAgent = "Mozilla/5.0 (compatible; forum-mcp; +https://modelcontextprotocol.io)"
 	guestAccept    = "text/html,application/xhtml+xml"
 )
+
+// StockHeaders are the navigation headers of a current Firefox, for guests on
+// boards that only serve browsers.
+func StockHeaders() map[string]string {
+	platform := map[string]string{
+		"darwin":  "Macintosh; Intel Mac OS X 10.15",
+		"windows": "Windows NT 10.0; Win64; x64",
+	}[runtime.GOOS]
+	if platform == "" {
+		platform = "X11; Linux x86_64"
+	}
+	return map[string]string{
+		"User-Agent":                "Mozilla/5.0 (" + platform + "; rv:148.0) Gecko/20100101 Firefox/148.0",
+		"Accept":                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		"Accept-Language":           "en-US,en;q=0.5",
+		"Upgrade-Insecure-Requests": "1",
+		"Sec-Fetch-Dest":            "document",
+		"Sec-Fetch-Mode":            "navigate",
+		"Sec-Fetch-User":            "?1",
+	}
+}
 
 // Field is one request header; a slice of them keeps the order on the wire.
 type Field struct {

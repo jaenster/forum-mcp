@@ -27,9 +27,15 @@ Safari). Guests use a plain client with an honest `forum-mcp` user agent.
 Limits: password managers do not autofill on `127.0.0.1`, and captchas bound to the board's
 domain (reCAPTCHA, Turnstile, a Cloudflare challenge) cannot be solved through the proxy.
 
+Boards whose bot check only passes on their own address cannot be logged in to through
+the proxy. `forum-mcp login <url> --curl` takes over a session instead: log in in the browser,
+open the network tab, reload, "Copy as cURL" on the page request, paste it and press Ctrl-D.
+
 Sessions live in the user config directory (`forum-mcp/config.json`, owner-only), or wherever
 `FORUM_MCP_CONFIG` points.
 
 ## Other forum software
 
-`internal/forum` holds the board interface; `internal/phpbb` is the only implementation.
+`internal/forum` holds the board interface and `internal/phpbb` is the only implementation.
+`internal/web` (session, pacing, cookies) and `internal/markup` (post HTML to text) are there
+for the next one to share.

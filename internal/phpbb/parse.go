@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/jaenster/forum-mcp/internal/forum"
+	"github.com/jaenster/forum-mcp/internal/markup"
 )
 
 const userSel = ".username, .username-coloured"
@@ -78,7 +79,7 @@ func (c *Client) Thread(ctx context.Context, ref forum.ThreadRef) (*forum.Thread
 	if err != nil {
 		return nil, err
 	}
-	return parseThread(doc, c.base), nil
+	return parseThread(doc, c.Base()), nil
 }
 
 func (c *Client) Search(ctx context.Context, sq forum.SearchQuery) (*forum.SearchResults, error) {
@@ -99,7 +100,7 @@ func (c *Client) Search(ctx context.Context, sq forum.SearchQuery) (*forum.Searc
 	if err != nil {
 		return nil, err
 	}
-	res := parseSearch(doc, c.base)
+	res := parseSearch(doc, c.Base())
 	return res, nil
 }
 
@@ -298,11 +299,10 @@ func parseThread(doc *goquery.Document, base *url.URL) *forum.Thread {
 			Author:  clean(author.Text()),
 			Time:    timeOf(post.Find("p.author")),
 			Subject: clean(post.Find(".postbody h3").First().Text()),
-			Body:    renderText(post.Find(".postbody .content").First(), base),
+			Body:    markup.Text(post.Find(".postbody .content").First(), base),
 		}
 		post.Find(".postbody dl.attachbox a.postlink, .postbody dl.file a.postlink").Each(func(_ int, a *goquery.Selection) {
-			r := &renderer{base: base}
-			p.Body += "\n[attachment: " + clean(a.Text()) + " " + r.abs(a.AttrOr("href", "")) + "]"
+			p.Body += "\n[attachment: " + clean(a.Text()) + " " + markup.Abs(base, a.AttrOr("href", "")) + "]"
 		})
 		th.Posts = append(th.Posts, p)
 	})
@@ -327,7 +327,7 @@ func parseSearch(doc *goquery.Document, base *url.URL) *forum.SearchResults {
 			Author:  clean(profile.Find(userSel).First().Text()),
 			Time:    clean(profile.Find(".search-result-date").First().Text()),
 			Subject: clean(subject.Text()),
-			Excerpt: renderText(hit.Find(".postbody .content").First(), base),
+			Excerpt: markup.Text(hit.Find(".postbody .content").First(), base),
 		}
 		if h.TopicID == 0 {
 			h.TopicID = hrefInt(subject, "t")

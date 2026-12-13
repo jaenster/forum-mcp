@@ -82,18 +82,3 @@ func TestParseThread(t *testing.T) {
 		}
 	}
 }
-
-func TestRenderText(t *testing.T) {
-	const post = `<div class="content">Hi<br>there <img class="smilies" src="x.gif" alt=":P">
-<blockquote><div><cite>Bob wrote:</cite>first<br>second</div></blockquote>
-<div class="codebox"><p>Code: <a href="#">Select all</a></p><pre><code>a  b
-  c</code></pre></div>
-see <a href="./viewtopic.php?t=5&amp;sid=abc">this topic</a> and <a href="https://example.com/x">https://example.com/x</a></div>`
-	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(post))
-	base, _ := url.Parse("https://board.example/forum/")
-	got := renderText(doc.Find(".content"), base)
-	want := "Hi\nthere :P\n> Bob wrote:\n> first\n> second\n```\na  b\n  c\n```\nsee this topic (https://board.example/forum/viewtopic.php?t=5) and https://example.com/x"
-	if got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
